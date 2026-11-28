@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pandoc-converter"
+dynamic = ["version"]
+description = "Convert Obsidian Markdown notes to DOCX/PDF with pandoc."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+mdconvert = "pandoc_converter.cli:main"
+
+[tool.setuptools]
+packages = ["pandoc_converter"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pandoc_converter.__version__" }
+
+[tool.setuptools.package-data]
+pandoc_converter = ["reference.docx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

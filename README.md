@@ -32,22 +32,29 @@ All outputs default to `~/Dropbox/Pandoc/` unless specified otherwise.
 
 ## Installation
 
-### macOS
+The same steps work on macOS and Windows. Install with [pipx](https://pipx.pypa.io), which puts `mdconvert` on your PATH:
+
 ```bash
-# Make executable
-chmod +x convert.py
-
-# Symlink to PATH
-sudo ln -s ~/path/to/convert.py /usr/local/bin/mdconvert
+git clone https://github.com/alexanderlin-com/pandoc-converter
+pipx install --editable ./pandoc-converter
+pipx ensurepath   # first time only; then open a new terminal
 ```
 
-### Windows
-Create `mdconvert.bat`:
-```bat
-@echo off
-python "C:\path\to\convert.py" %*
+`--editable` runs the code straight from the clone, so `git pull` is all it takes to update.
+
+Check there is only one `mdconvert` on your PATH:
+```bash
+which -a mdconvert    # macOS
+where mdconvert       # Windows
 ```
-Add the folder to your system PATH.
+
+## Tests
+
+```bash
+pipx run pytest -q
+```
+
+GitHub Actions runs the same tests on macOS and Windows on every push.
 
 ## Usage
 ```bash
@@ -96,7 +103,7 @@ You can (and should) customize the filename logic in the script to match your ow
 
 ## Requirements
 
-- Python 3.6+
+- Python 3.9+
 - [pandoc](https://pandoc.org/installing.html) installed and in PATH
 
 ## License

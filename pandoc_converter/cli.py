@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+"""Convert Obsidian Markdown notes to DOCX/PDF with pandoc."""
 import sys
 import os
 import subprocess
@@ -15,7 +15,8 @@ OUTPUT_DIR = Path.home() / "Dropbox" / "Pandoc"
 # ============================================================
 # REFERENCE DOCUMENT PATH
 # ============================================================
-REFERENCE_DOC = Path.home() / "Dropbox" / "Scripts" / "reference.docx"
+# Ships with the package so styling changes are versioned with the code.
+REFERENCE_DOC = Path(__file__).resolve().parent / "reference.docx"
 
 # ============================================================
 # IGNORED FILES
@@ -277,33 +278,30 @@ def chapter_filenames(index):
     return names
 
 # ============================================================
-# COMMAND-LINE ARGUMENTS
+# FILE COLLECTION
 # ============================================================
-if len(sys.argv) < 2:
-    # No argument: convert all .md files in current directory
-    input_path = Path.cwd()
-    is_batch = True
-else:
-    input_path = Path(sys.argv[1])
-    is_batch = input_path.is_dir()
+def collect_jobs(input_path, is_batch):
+    """
+    Work out which files to convert. Returns (jobs, failed_count), where each
+    job is (input_file, filename or None). None means "work it out from the
+    file's own frontmatter". Returns None if there is nothing to convert.
+    """
+    jobs = []
+    failed_count = 0
 
-output_format = sys.argv[2] if len(sys.argv) > 2 else 'docx'
+    if not is_batch:
+        if not input_path.exists():
+            print(f"✗ File not found: {input_path}")
+            return None
 
-# Allow custom output directory as third argument
-if len(sys.argv) > 3:
-    OUTPUT_DIR = Path(sys.argv[3])
+        # A single scene still gets its chapter name if its folder has an index.
+        filename = None
+        index = load_index(input_path.parent)
+        if index and index['scene_dir'].resolve() == input_path.parent.resolve():
+            filename = chapter_filenames(index).get(input_path.stem)
 
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        return [(input_path, filename)], failed_count
 
-# ============================================================
-# COLLECT FILES TO CONVERT
-# ============================================================
-# Each job is (input_file, filename or None). None means "work it out from
-# the file's own frontmatter".
-jobs = []
-failed_count = 0
-
-if is_batch:
     index = load_index(input_path)
 
     if index:
@@ -322,111 +320,139 @@ if is_batch:
         for md in sorted(index['scene_dir'].glob('*.md')):
             if md.name not in listed and md.name not in IGNORED_FILES:
                 print(f"  Skipped (not in index): {md.name}")
-    else:
-        md_files = sorted(f for f in input_path.glob('*.md') if f.name not in IGNORED_FILES)
 
-        if not md_files:
-            print(f"✗ No .md files found in {input_path}")
-            sys.exit(1)
+        return jobs, failed_count
 
-        print(f"Found {len(md_files)} markdown file(s) to convert...")
-        jobs = [(f, None) for f in md_files]
-else:
-    if not input_path.exists():
-        print(f"✗ File not found: {input_path}")
-        sys.exit(1)
+    md_files = sorted(f for f in input_path.glob('*.md') if f.name not in IGNORED_FILES)
 
-    # A single scene still gets its chapter name if its folder has an index.
-    filename = None
-    index = load_index(input_path.parent)
-    if index and index['scene_dir'].resolve() == input_path.parent.resolve():
-        filename = chapter_filenames(index).get(input_path.stem)
+    if not md_files:
+        print(f"✗ No .md files found in {input_path}")
+        return None
 
-    jobs = [(input_path, filename)]
+    print(f"Found {len(md_files)} markdown file(s) to convert...")
+    return [(f, None) for f in md_files], failed_count
 
 # ============================================================
-# PROCESS EACH FILE
+# CONVERSION
 # ============================================================
-converted_count = 0
+def output_name(input_file, metadata, filename):
+    """Pick the output filename (without extension) for one note."""
+    if filename is None:
+        longform = metadata.get('longform')
+        title = metadata.get('title', '')
+        if not title and isinstance(longform, dict):
+            # Longform single-note projects keep their title here
+            title = longform.get('title', '')
 
-for input_file, filename in jobs:
+        filename = title if isinstance(title, str) and title else input_file.stem
+
+    # Remove characters that are not allowed in filenames
+    filename = re.sub(r'[<>:"/\\|?*]', '', filename).strip()
+
+    return filename or 'output'
+
+
+def convert_file(input_file, filename, output_dir, output_format):
+    """Convert one note with pandoc. Returns the output path."""
+    with open(input_file, 'r', encoding='utf-8') as f:
+        content = f.read()
+
+    yaml_text, metadata, body = split_frontmatter(content)
+    output_file = output_dir / f"{output_name(input_file, metadata, filename)}.{output_format}"
+
+    # Frontmatter is split off here and passed as a metadata file, and
+    # pandoc's own YAML detection is turned off, so a `---` anywhere in
+    # the body is always a scene break and never metadata.
+    cmd = [
+        'pandoc',
+        '--from=markdown-yaml_metadata_block',
+        f'--resource-path={input_file.parent}',
+        '-o', str(output_file),
+    ]
+
+    if output_format == 'docx':
+        if REFERENCE_DOC.exists():
+            cmd.append(f'--reference-doc={REFERENCE_DOC}')
+
+        # if DINKUS_FILTER.exists():
+        #     cmd.append(f'--lua-filter={DINKUS_FILTER}')
+
     metadata_file = None
     try:
-        with open(input_file, 'r', encoding='utf-8') as f:
-            content = f.read()
-
-        yaml_text, metadata, body = split_frontmatter(content)
-
-        # ============================================================
-        # FILENAME LOGIC (FILES WITHOUT A LONGFORM INDEX)
-        # ============================================================
-        if filename is None:
-            longform = metadata.get('longform')
-            title = metadata.get('title', '')
-            if not title and isinstance(longform, dict):
-                # Longform single-note projects keep their title here
-                title = longform.get('title', '')
-
-            filename = title if isinstance(title, str) and title else input_file.stem
-
-        # ============================================================
-        # SANITIZE FILENAME
-        # ============================================================
-        filename = re.sub(r'[<>:"/\\|?*]', '', filename)
-        filename = filename.strip()
-
-        if not filename:
-            filename = 'output'
-
-        output_file = OUTPUT_DIR / f"{filename}.{output_format}"
-
-        # ============================================================
-        # RUN PANDOC
-        # ============================================================
-        # Frontmatter is split off here and passed as a metadata file, and
-        # pandoc's own YAML detection is turned off, so a `---` anywhere in
-        # the body is always a scene break and never metadata.
-        cmd = [
-            'pandoc',
-            '--from=markdown-yaml_metadata_block',
-            f'--resource-path={input_file.parent}',
-            '-o', str(output_file),
-        ]
-
         if yaml_text.strip():
             fd, metadata_file = tempfile.mkstemp(suffix='.yaml')
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(yaml_text)
             cmd.append(f'--metadata-file={metadata_file}')
 
-        if output_format == 'docx':
-            if REFERENCE_DOC.exists():
-                cmd.append(f'--reference-doc={REFERENCE_DOC}')
-
-            # if DINKUS_FILTER.exists():
-            #     cmd.append(f'--lua-filter={DINKUS_FILTER}')
-
         subprocess.run(cmd, input=prepare_body(body), text=True,
                        encoding='utf-8', check=True)
-
-        print(f"✓ Converted: {input_file.name} → {output_file.name}")
-        converted_count += 1
-
-    except Exception as e:
-        print(f"✗ Failed to convert {input_file.name}: {e}")
-        failed_count += 1
-
     finally:
         if metadata_file:
             os.unlink(metadata_file)
 
+    return output_file
+
 # ============================================================
-# SUMMARY
+# COMMAND LINE
 # ============================================================
-print(f"\n{'='*60}")
-print(f"Conversion complete:")
-print(f"  ✓ Successful: {converted_count}")
-if failed_count > 0:
-    print(f"  ✗ Failed: {failed_count}")
-print(f"  → Output directory: {OUTPUT_DIR}")
-print(f"{'='*60}")
+def main(argv=None):
+    """
+    mdconvert [input] [format] [output_dir]
+
+    input       a .md file or a folder (default: current folder)
+    format      docx or pdf (default: docx)
+    output_dir  where to write (default: ~/Dropbox/Pandoc)
+
+    Exits with 1 if any file failed to convert.
+    """
+    args = sys.argv[1:] if argv is None else argv
+
+    # Windows uses a legacy code page for redirected output, which cannot
+    # print ✓ or —. Always write UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
+
+    if args and args[0] in ('-h', '--help'):
+        print(main.__doc__)
+        return 0
+
+    input_path = Path(args[0]) if args else Path.cwd()
+    is_batch = input_path.is_dir()
+    output_format = args[1] if len(args) > 1 else 'docx'
+    output_dir = Path(args[2]) if len(args) > 2 else OUTPUT_DIR
+
+    collected = collect_jobs(input_path, is_batch)
+    if collected is None:
+        return 1
+    jobs, failed_count = collected
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    converted_count = 0
+
+    for input_file, filename in jobs:
+        try:
+            output_file = convert_file(input_file, filename, output_dir, output_format)
+            print(f"✓ Converted: {input_file.name} → {output_file.name}")
+            converted_count += 1
+        except Exception as e:
+            print(f"✗ Failed to convert {input_file.name}: {e}")
+            failed_count += 1
+
+    # ============================================================
+    # SUMMARY
+    # ============================================================
+    print(f"\n{'='*60}")
+    print(f"Conversion complete:")
+    print(f"  ✓ Successful: {converted_count}")
+    if failed_count > 0:
+        print(f"  ✗ Failed: {failed_count}")
+    print(f"  → Output directory: {output_dir}")
+    print(f"{'='*60}")
+
+    return 1 if failed_count else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
