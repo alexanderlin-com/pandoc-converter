@@ -11,11 +11,22 @@ A Python script that converts Markdown files to DOCX/PDF with dynamic filenames 
 
 ## How It Works
 
-The script reads YAML frontmatter and applies one of three naming rules:
+If the folder has a Longform `Index.md`, chapters follow the index:
 
-1. **Scene files** (`type: scene`): `Story Ch001 — Chapter Title`
-2. **Files with `title` field**: Uses that title
-3. **Everything else**: Uses the markdown filename
+- Chapter numbers come from scene order in the index.
+- Chapter titles are the scene filenames. Purely numeric filenames (`1.md`, `2.md`) get no title.
+- Numbers are padded to the width of the chapter count: 9 chapters give `Ch1`, 12 give `Ch01`.
+- Prologue, Epilogue and Interlude are not numbered.
+- Output: `Story Ch01 — Chapter Title`. Files in the folder but not in the index are skipped.
+
+Without an index (compiled manuscripts, single notes), the output is named after the `title` in the frontmatter (or a Longform single-note `title`), or else the markdown filename. Existing files are overwritten: the markdown notes are the source of truth.
+
+The body is read the way Obsidian shows it (the note itself is never changed):
+
+- Every line is its own paragraph, so no blank lines are needed between paragraphs.
+- `---`, `***` and `___` lines are always scene breaks. Only a block on the first line that looks like YAML is read as frontmatter.
+- A `>` line straight after text is still a quote.
+- Lists, tables and code blocks are left as they are.
 
 All outputs default to `~/Dropbox/Pandoc/` unless specified otherwise.
 
@@ -55,15 +66,19 @@ mdconvert ~/Documents/MyNotes pdf ~/Desktop
 
 ## YAML Assumptions
 
-This script is built for my personal writing workflow and assumes the following YAML structure:
+This script is built for my personal writing workflow.
 
 ### For story scenes:
+Scenes have no YAML. Their order lives in the Longform `Index.md`, and their chapter title is the filename:
 ```yaml
 ---
-story: "Story Title"
-type: scene
-chapter: 1
-chapter_title: "Chapter Name"
+longform:
+  format: scenes
+  title: Story Title
+  sceneFolder: /
+  scenes:
+    - Chapter Name
+    - Another Chapter
 ---
 ```
 
